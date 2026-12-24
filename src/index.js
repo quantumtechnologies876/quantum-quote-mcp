@@ -53,8 +53,10 @@ async function api(path, init = {}) {
   if (!res.ok) {
     const detail = Array.isArray(body?.errors)
       ? `: ${body.errors.join("; ")}`
-      : body?.error
-        ? `: ${body.error}`
+      : body?.message
+        ? `: ${body.error ? `${body.error}: ` : ""}${body.message}`
+        : body?.error
+          ? `: ${body.error}`
         : text
           ? `: ${text}`
           : "";
@@ -110,23 +112,28 @@ server.tool(
 
 server.tool(
   "get_draft",
-  "Fetch a quote draft's current document by id. Load this before editing a draft.",
+  "Fetch a quote draft's current document by id. Load this before editing a draft. The answer's `updatedAt` is the revision you read: pass it to update_draft as expectedUpdatedAt.",
   { id: z.string().describe("The draft id") },
   ({ id }) => tool(() => api(`/api/quote-drafts/${id}`)),
 );
 
 server.tool(
   "update_draft",
-  "Validate + save a quote draft's document (WIP — not yet published). The rep publishes it from the builder afterward. Returns validation errors on failure.",
+  "Validate + save a quote draft's document (WIP — not yet published). The rep publishes it from the builder afterward. Returns validation errors on failure. If the rep saved the draft in the app since you read it, this answers draft_changed instead of overwriting their work: call get_draft again, reapply your change, and retry with the new updatedAt.",
   {
     id: z.string().describe("The draft id"),
     document: z
       .object({})
       .passthrough()
       .describe("The full, updated quote document (keep internal line-item fields intact)"),
+    expectedUpdatedAt: z
+      .string()
+      .describe("The updatedAt value get_draft returned for this draft (after a save, the updatedAt that save returned)"),
   },
-  ({ id, document }) =>
-    tool(() => api(`/api/quote-drafts/${id}`, { method: "PUT", body: JSON.stringify({ document }) })),
+  ({ id, document, expectedUpdatedAt }) =>
+    tool(() =>
+      api(`/api/quote-drafts/${id}`, { method: "PUT", body: JSON.stringify({ document, expectedUpdatedAt }) }),
+    ),
 );
 
 server.tool(
@@ -198,7 +205,7 @@ server.prompt(
             `1. Call get_draft(${JSON.stringify(id)}) to load the current document, and read schema://quote (or call get_schema) for the document format, price book, and your authority limits.\n` +
             `2. ${instructions || "Review what is priced and correct it — descriptions, quantities, intervals, and any SKU that should trace to the price book. Report anything that looks wrong rather than guessing."}\n` +
             `3. ${PRICING_RULES}\n` +
-            `4. Save with update_draft. Then the rep publishes it from the builder.`,
+            `4. Save with update_draft, passing the updatedAt from get_draft as expectedUpdatedAt. Then the rep publishes it from the builder.`,
         },
       },
     ],
